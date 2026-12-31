@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>백룸 추격자</title>
+<meta name="claude:search" content="브라우저에서 바로 해보는 1인칭 3D 백룸 공포게임. 노란 벽지의 미로를 손전등으로 헤매며 퓨즈를 모으고, 등불 머리 괴물을 피해 출구로 탈출한다. PC는 키보드와 마우스, 휴대폰은 조이스틱으로 조작한다. Backrooms horror maze chase game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;background:#0b0a05;overflow:hidden;color:#f5ecd0;font:17px/1.6 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+canvas{display:block;outline:none;position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#load,#turn{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#0b0a05;padding:24px;z-index:3}
+#load h1{margin:0;font-size:52px;line-height:1.1;color:#e2c868}
+#load p{margin:12px 0 0}
+#turn{display:none;z-index:4;font-size:20px}
+#pad{position:fixed;inset:0;display:none;z-index:2;touch-action:none}
+.touch.play #pad{display:block}
+#base,#knob{position:absolute;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+#base{width:124px;height:124px;border:2px solid #e2c86899;background:#0006}
+#knob{width:56px;height:56px;background:#e2c868cc}
+#base.run{border-color:#eb4637;background:#eb463733}
+#pad button{position:absolute;border:2px solid #e2c86888;border-radius:50%;background:#000a;color:#f5ecd0;font:700 14px/1.15 inherit;font-family:inherit;padding:0;width:62px;height:62px;touch-action:none}
+#pad button.on{background:#e2c868;color:#1c1808}
+#pad button:disabled{opacity:.4}
+#use{right:calc(22px + env(safe-area-inset-right));bottom:26px;width:84px!important;height:84px!important;font-size:18px!important}
+#crouch{right:calc(118px + env(safe-area-inset-right));bottom:20px}
+#flash{right:calc(98px + env(safe-area-inset-right));bottom:92px}
+#water{right:calc(26px + env(safe-area-inset-right));bottom:120px}
+#batt{right:calc(170px + env(safe-area-inset-right));bottom:78px}
+#stop{left:50%;margin-left:-22px;top:8px;width:44px!important;height:44px!important}
+@media(orientation:portrait){.touch #turn{display:grid}}
+</style></head><body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="pad" aria-label="터치 조작">
+  <div id="base"></div><div id="knob"></div>
+  <button id="use" data-k="0" disabled>줍기</button>
+  <button id="crouch">웅크<br>리기</button>
+  <button id="flash" data-k="1">손전등</button>
+  <button id="water" data-k="2">워터<br>×0</button>
+  <button id="batt" data-k="3">배터리<br>×0</button>
+  <button id="stop" data-k="4" aria-label="일시정지">II</button>
+</div>
+<div id="turn">휴대폰을 가로로 돌려주세요.<br>화면이 안 돌아가면 자동 회전을 켜주세요.</div>
+<div id="load"><h1>백룸</h1><p id="msg" role="status">미로를 만드는 중이에요. 몇 초 걸려요.</p></div>
+<script>
+var $ = function (i) { return document.getElementById(i); };
+var cv = $('canvas'), msg = $('msg'), pad = $('pad'), playing = false, drag = false, hadLock = false;
+// 휴대폰은 화면이 촘촘해서 1.5배까지 크게 그린다
+var scale = function () { return Module.touch ? Math.min(devicePixelRatio || 1, 1.5) : 1; };
+window.gameW = function () { return Math.round(innerWidth * scale()); };
+window.gameH = function () { return Math.round(innerHeight * scale()); };
+function fail(t) { $('load').style.display = ''; msg.textContent = t; }
+function lock() {
+  if (!playing || Module.touch || document.pointerLockElement) return;
+  try { var p = cv.requestPointerLock(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+}
+var Module = {
+  canvas: cv, look: [0, 0], pause: 0,
+  touch: false, stick: [0, 0], run: 0, crouch: 0, press: [0, 0, 0, 0, 0], tap: null,
+  setPlay: function (on) {
+    playing = on; Module.look = [0, 0]; Module.pause = 0; Module.press = [0, 0, 0, 0, 0];
+    document.body.classList.toggle('play', on); resetPad(); setCrouch(0);
+    if (on) { cv.focus(); lock(); } else if (document.pointerLockElement) { hadLock = false; document.exitPointerLock(); }
+  },
+  hud: function (w, b, act, fl) {
+    var key = [w, b, act, fl].join(); if (key === Module.hudKey) return; Module.hudKey = key;
+    $('water').innerHTML = '워터<br>×' + w; $('water').disabled = !w;
+    $('batt').innerHTML = '배터리<br>×' + b; $('batt').disabled = !b;
+    $('use').textContent = ['줍기', '줍기', '끼우기', '탈출', '살피기'][act]; $('use').disabled = !act;
+    $('use').classList.toggle('on', !!act); $('flash').classList.toggle('on', !!fl);
+  },
+  onRuntimeInitialized: function () {
+    setTimeout(function () {
+      try { Module._webMain(); $('load').style.display = 'none'; cv.focus(); }
+      catch (e) { console.error(e); Module.onAbort(); }
+    }, 50);
+  },
+  onAbort: function () { fail('게임을 실행하지 못했어요. 새로고침해 주세요.'); }
+};
+function setTouch(on) {
+  if (Module.touch === on) return;
+  Module.touch = on; document.body.classList.toggle('touch', on);
+  dispatchEvent(new Event('resize'));
+}
+setTouch(matchMedia('(pointer: coarse)').matches);
+addEventListener('pointerdown', function (e) {
+  setTouch(e.pointerType !== 'mouse');
+  if (Module.touch && e.target === cv) Module.tap = [e.clientX * scale(), e.clientY * scale()];
+}, true);
+// 첫 터치에 전체화면 + 가로 고정 (되는 기기에서만)
+addEventListener('pointerup', function () {
+  var el = document.documentElement;
+  if (!Module.touch || document.fullscreenElement || !el.requestFullscreen) return;
+  try { el.requestFullscreen().then(function () { return screen.orientation.lock('landscape'); }).catch(function () {}); } catch (e) {}
+});
+
+// 조이스틱(왼쪽)과 시점(오른쪽)
+var R = 62, mv = null, lk = null, base = $('base'), knob = $('knob');
+function place(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; }
+function resetPad() { mv = lk = null; Module.stick = [0, 0]; Module.run = 0; base.className = ''; home(); }
+function home() { var x = 100, y = innerHeight - 96; place(base, x, y); place(knob, x, y); }
+function setCrouch(v) { Module.crouch = v; $('crouch').classList.toggle('on', !!v); }
+pad.addEventListener('pointerdown', function (e) {
+  if (e.target !== pad) return;
+  pad.setPointerCapture(e.pointerId);
+  if (e.clientX < innerWidth * .45 && !mv) { mv = { id: e.pointerId, x: e.clientX, y: e.clientY }; place(base, mv.x, mv.y); place(knob, mv.x, mv.y); }
+  else if (!lk) lk = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+pad.addEventListener('pointermove', function (e) {
+  if (mv && e.pointerId === mv.id) {
+    var x = e.clientX - mv.x, y = e.clientY - mv.y, l = Math.hypot(x, y), k = l > R ? R / l : 1;
+    place(knob, mv.x + x * k, mv.y + y * k);
+    Module.stick = l < 10 ? [0, 0] : [x / l, y / l];
+    Module.run = l > R * 1.05 && y < 0 ? 1 : 0; base.className = Module.run ? 'run' : '';
+  } else if (lk && e.pointerId === lk.id) {
+    Module.look[0] += (e.clientX - lk.x) * 2.6; Module.look[1] += (e.clientY - lk.y) * 2.2;
+    lk.x = e.clientX; lk.y = e.clientY;
+  }
+});
+function up(e) {
+  if (mv && e.pointerId === mv.id) { mv = null; Module.stick = [0, 0]; Module.run = 0; base.className = ''; home(); }
+  if (lk && e.pointerId === lk.id) lk = null;
+}
+pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
+pad.querySelectorAll('[data-k]').forEach(function (b) { b.addEventListener('pointerdown', function () { Module.press[b.dataset.k] = 1; }); });
+$('crouch').addEventListener('pointerdown', function () { setCrouch(Module.crouch ? 0 : 1); });
+addEventListener('resize', function () {
+  if (!mv) home();
+  if (playing && Module.touch && innerHeight > innerWidth) Module.pause = 1;
+});
+addEventListener('contextmenu', function (e) { e.preventDefault(); });
+home();
+
+// PC: 마우스 잠금이 되면 그대로, 막힌 환경이면 누른 채 끌어서 시점 이동
+addEventListener('mousemove', function (e) {
+  if (playing && !Module.touch && (document.pointerLockElement || drag)) { var k = document.pointerLockElement ? 1 : 2; Module.look[0] += e.movementX * k; Module.look[1] += e.movementY * k; }
+});
+cv.addEventListener('mousedown', function () { drag = true; cv.focus(); });
+addEventListener('mouseup', function () { drag = false; });
+cv.addEventListener('click', lock);
+document.addEventListener('pointerlockchange', function () {
+  if (document.pointerLockElement) hadLock = true;
+  else if (hadLock) { hadLock = false; if (playing) Module.pause = 1; }
+});
+addEventListener('blur', function () { drag = false; if (playing) Module.pause = 1; });
+document.addEventListener('visibilitychange', function () { if (document.hidden && playing) Module.pause = 1; });
+if (!document.createElement('canvas').getContext('webgl2')) fail('이 브라우저는 3D(WebGL2)를 지원하지 않아요. 크롬이나 사파리 최신 버전으로 열어주세요.');
+</script>
+<script src="game.js"></script>
+</body></html>
